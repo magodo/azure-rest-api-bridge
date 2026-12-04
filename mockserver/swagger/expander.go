@@ -24,6 +24,9 @@ type Expander struct {
 
 	// Once specified, it will be used for expanding the property. If no hit, it will also update the cache accordingly.
 	cache *ExpanderCache
+
+	// Once specified, it will be used for caching parsed spec documents during ref resolution.
+	resolveCache *refutil.Cache
 }
 
 type ExpanderOption struct {
@@ -33,12 +36,12 @@ type ExpanderOption struct {
 
 // NewExpander create a expander for the schema referenced by the input json reference.
 // The reference must be a normalized reference.
-func NewExpander(ref spec.Ref, opt *ExpanderOption) (*Expander, error) {
+func NewExpander(ref spec.Ref, resolveCache *refutil.Cache, opt *ExpanderOption) (*Expander, error) {
 	if opt == nil {
 		opt = &ExpanderOption{}
 	}
 
-	psch, ownRef, visited, ok, err := refutil.RResolve(ref, nil, true)
+	psch, ownRef, visited, ok, err := refutil.RResolve(ref, nil, true, resolveCache)
 	if err != nil {
 		return nil, fmt.Errorf("recursively resolve schema %s: %v", &ref, err)
 	}
@@ -56,12 +59,13 @@ func NewExpander(ref spec.Ref, opt *ExpanderOption) (*Expander, error) {
 		variantMaps:   map[string]VariantMap{},
 		emptyObjAsStr: opt.EmptyObjAsStr,
 		cache:         opt.Cache,
+		resolveCache:  resolveCache,
 	}, nil
 }
 
 // NewExpanderFromOpRef create a expander for the successful response schema of an operation referenced by the input json reference.
 // The reference must be a normalized reference to the operation.
-func NewExpanderFromOpRef(ref spec.Ref, opt *ExpanderOption) (*Expander, error) {
+func NewExpanderFromOpRef(ref spec.Ref, resolveCache *refutil.Cache, opt *ExpanderOption) (*Expander, error) {
 	if !ref.HasFullFilePath {
 		return nil, fmt.Errorf("reference %s is not normalized", &ref)
 	}
@@ -73,7 +77,7 @@ func NewExpanderFromOpRef(ref spec.Ref, opt *ExpanderOption) (*Expander, error) 
 	opKind := strings.ToLower(tks[2])
 
 	piref := refutil.Parent(ref)
-	pi, err := spec.ResolvePathItemWithBase(nil, piref, nil)
+	pi, err := refutil.ResolvePathItem(piref, resolveCache)
 	if err != nil {
 		return nil, fmt.Errorf("resolving path item ref %s: %v", &piref, err)
 	}
@@ -107,7 +111,7 @@ func NewExpanderFromOpRef(ref spec.Ref, opt *ExpanderOption) (*Expander, error) 
 
 	// In case the response is a ref itself, follow it
 	respref := refutil.Append(ref, "responses", "200")
-	_, respref, _, ok, err := refutil.RResolveResponse(respref, nil, false)
+	_, respref, _, ok, err := refutil.RResolveResponse(respref, nil, false, resolveCache)
 	if err != nil {
 		return nil, fmt.Errorf("recursively resolve response ref %s: %v", &respref, err)
 	}
@@ -115,7 +119,7 @@ func NewExpanderFromOpRef(ref spec.Ref, opt *ExpanderOption) (*Expander, error) 
 		return nil, fmt.Errorf("circular ref found when resolving response ref %s", &respref)
 	}
 
-	exp, err := NewExpander(refutil.Append(respref, "schema"), opt)
+	exp, err := NewExpander(refutil.Append(respref, "schema"), resolveCache, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +214,7 @@ func (e *Expander) expandPropStepAsArray(prop *Property) error {
 	if schema.Items.Schema == nil {
 		return fmt.Errorf("%s: items of property is not a single schema (not supported yet)", addr)
 	}
-	schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "items"), prop.visitedRefs, false)
+	schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "items"), prop.visitedRefs, false, e.resolveCache)
 	if err != nil {
 		return fmt.Errorf("%s: recursively resolving items: %v", addr, err)
 	}
@@ -257,7 +261,7 @@ func (e *Expander) expandPropAsMap(prop *Property) error {
 		return nil
 	}
 
-	schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "additionalProperties"), prop.visitedRefs, false)
+	schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "additionalProperties"), prop.visitedRefs, false, e.resolveCache)
 	if err != nil {
 		return fmt.Errorf("%s: recursively resolving additionalProperties: %v", addr, err)
 	}
@@ -348,7 +352,7 @@ func (e *Expander) expandPropAsRegularObject(prop *Property) error {
 			Type:  PropertyAddrStepTypeProp,
 			Value: k,
 		})
-		schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "properties", k), prop.visitedRefs, false)
+		schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "properties", k), prop.visitedRefs, false, e.resolveCache)
 		if err != nil {
 			return fmt.Errorf("%s: recursively resolving property %s: %v", addr, k, err)
 		}
@@ -366,7 +370,7 @@ func (e *Expander) expandPropAsRegularObject(prop *Property) error {
 
 	// Inheriting the allOf schemas
 	for i := range schema.AllOf {
-		schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "allOf", strconv.Itoa(i)), prop.visitedRefs, false)
+		schema, ownRef, visited, ok, err := refutil.RResolve(refutil.Append(prop.ref, "allOf", strconv.Itoa(i)), prop.visitedRefs, false, e.resolveCache)
 		if err != nil {
 			return fmt.Errorf("%s: recursively resolving %d-th allOf schema: %v", prop.addr, i, err)
 		}
@@ -381,6 +385,7 @@ func (e *Expander) expandPropAsRegularObject(prop *Property) error {
 				addr:        prop.addr,
 				visitedRefs: visited,
 			},
+			resolveCache: e.resolveCache,
 		}
 		// The base schema of a variant schema is always regarded as a regular object.
 		if err := tmpExp.expandPropAsRegularObject(tmpExp.root); err != nil {
@@ -419,7 +424,7 @@ func (e *Expander) expandPropAsPolymorphicObject(prop *Property, varInfo Variant
 		}
 
 		vref := spec.MustCreateRef(prop.ref.GetURL().Path + "#/definitions/" + vName)
-		psch, ownRef, visited, ok, err := refutil.RResolve(vref, visited, true)
+		psch, ownRef, visited, ok, err := refutil.RResolve(vref, visited, true, e.resolveCache)
 		if err != nil {
 			return fmt.Errorf("%s: recursively resolving variant schema %q by variant value %q: %v", addr, vName, vValue, err)
 		}

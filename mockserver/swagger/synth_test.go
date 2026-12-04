@@ -317,7 +317,7 @@ func TestSynthesize(t *testing.T) {
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			ref := spec.MustCreateRef(tt.ref)
-			exp, err := NewExpander(ref, nil)
+			exp, err := NewExpander(ref, nil, nil)
 			require.NoError(t, err)
 			require.NoError(t, exp.Expand())
 			propInstances := Monomorphization(exp.Root())

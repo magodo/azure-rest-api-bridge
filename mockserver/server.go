@@ -18,6 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/magodo/azure-rest-api-bridge/log"
 	"github.com/magodo/azure-rest-api-bridge/mockserver/swagger"
+	"github.com/magodo/azure-rest-api-bridge/mockserver/swagger/refutil"
 	"github.com/magodo/azure-rest-api-index/azidx"
 )
 
@@ -32,10 +33,11 @@ type Server struct {
 	Specdir string
 
 	// Followings are execution-based
-	rnd       swagger.Rnd
-	overrides Overrides
-	records   []swagger.JSONValue
-	seqs      []MonoModelDesc
+	rnd          swagger.Rnd
+	overrides    Overrides
+	records      []swagger.JSONValue
+	seqs         []MonoModelDesc
+	resolveCache *refutil.Cache
 
 	// Following are sub-execution-based
 	vibration       *Vibration
@@ -283,7 +285,7 @@ func (srv *Server) synthResponse(r *http.Request, synthOpt *swagger.SynthesizerO
 	if err != nil {
 		return nil, nil, err
 	}
-	exp, err := swagger.NewExpanderFromOpRef(spec.MustCreateRef(filepath.Join(srv.Specdir, ref.GetURL().Path)+"#"+ref.GetPointer().String()), expanderOpt)
+	exp, err := swagger.NewExpanderFromOpRef(spec.MustCreateRef(filepath.Join(srv.Specdir, ref.GetURL().Path)+"#"+ref.GetPointer().String()), srv.resolveCache, expanderOpt)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -463,10 +465,15 @@ func (srv *Server) Stop(ctx context.Context) error {
 	return nil
 }
 
-// InitExecution initiates for each execution, for resetting the overrides and the rnd.
+// InitExecution initiates for each execution, for resetting the overrides, the resolve cache, and the rnd.
 func (srv *Server) InitExecution(ov []Override) {
 	srv.overrides = ov
+	srv.resolveCache = refutil.NewCache()
 	srv.InitVibration(nil)
+}
+
+func (srv *Server) ClearResolveCache() {
+	srv.resolveCache.Clear()
 }
 
 func (srv *Server) InitVibration(vibrate *Vibration) {

@@ -313,6 +313,7 @@ func (ctrl *Ctrl) execute(ctx context.Context, execution Execution, execIdx, exe
 	}
 
 	ctrl.MockServer.InitExecution(ovs)
+	defer ctrl.MockServer.ClearResolveCache()
 
 	appJSON, err := ctrl.runCommand(ctx, execution, execIdx, execTotal, 0, 0)
 	if err != nil {
