@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -453,7 +454,7 @@ func (ctrl *Ctrl) vibrate(ctx context.Context, execution Execution, vibration Vi
 			msg += fmt.Sprintf("properties only in vibration model: %v", l2)
 		}
 		log.Error("Vibration causes property set mismatch", "base only props", l1, "vibration only props", l2)
-		return nil, fmt.Errorf(msg)
+		return nil, errors.New(msg)
 	}
 	if len(ldiff) != 1 {
 		log.Warn("Vibration causes more than one diff properties", "properties", ldiff)
